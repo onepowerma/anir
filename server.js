@@ -425,7 +425,7 @@ async function runTool(name, input, ctx) {
     case 'get_product': return toolGetProduct(input);
     case 'list_categories': return toolListCategories();
     case 'get_shipping_price': return toolGetShipping(input);
-    case 'create_order': return toolCreateOrder(input, ctx);
+    case 'create_order': return SELLING_OPEN ? toolCreateOrder(input, ctx) : { error: 'البيع لم يبدأ بعد: المتجر في مرحلة التطوير والافتتاح. أخبر العميل بلطف أننا سنتواصل معه في أقرب وقت.' };
     case 'handoff_to_human': return toolHandoff(input, ctx);
     default: return { error: `أداة غير معروفة: ${name}` };
   }
@@ -461,9 +461,10 @@ const textOf = (blocks) => (blocks || []).filter((b) => b.type === 'text').map((
 async function runClaude(conv, userContent, ctx) {
   const dyn = `الوقت الحالي: ${new Date().toLocaleString('ar-MA-u-nu-latn', { timeZone: TZ, dateStyle: 'full', timeStyle: 'short' })}.\n` +
     `رقم واتساب العميل: +${ctx.waId}. اسمه في واتساب: ${ctx.profileName || 'غير معروف'} (قد لا يكون اسمه الحقيقي؛ اسأله عن اسمه عند تسجيل طلب).`;
+  const first = !conv.messages.length;
   const messages = [...conv.messages, { role: 'user', content: userContent }];
   for (let i = 0; i < 8; i++) {
-    const resp = await callClaude(messages, dyn);
+    const resp = await callClaude(messages, dyn + (first ? FIRST_NOTE : '') + (SELLING_OPEN ? '' : PRELAUNCH_NOTE));
     messages.push({ role: 'assistant', content: resp.content });
     if (resp.stop_reason !== 'tool_use') return textOf(resp.content);
     const results = [];
@@ -533,6 +534,10 @@ async function downloadMedia(mediaId) {
 // ───────────────────────── المحادثات ─────────────────────────
 const CONV_TTL = 24 * 60 * 60 * 1000;
 const MAX_HISTORY = 16;
+const SELLING_OPEN = String(env.SELLING_OPEN || '').toLowerCase() === 'true';
+const INTRO = 'مرحبا بيك في OnePowerWellness™\nأنا أنير، المساعد الذكي ديال المتجر.';
+const FIRST_NOTE = '\nهذه أول رسالة من العميل في المحادثة. النظام يضيف تلقائياً قبل ردك تحية التعريف («مرحبا بيك في OnePowerWellness™ / أنا أنير، المساعد الذكي ديال المتجر»)، فلا تُحيِّه ولا تعرّف بنفسك. إن كانت رسالته عامة أو قصيرة أو غير واضحة (مثل: فين، واش، hi، سلام) فردّ فقط بجملة: كيفاش نقدر نعاونك اليوم؟ ولا تسأله ماذا يقصد. وإن ذكر منتجاً أو سؤالاً محدداً فأجبه مباشرة.';
+const PRELAUNCH_NOTE = '\nمهم جداً: المتجر حالياً في مرحلة التطوير والافتتاح ولم يبدأ البيع بعد. أجب عن أسئلة المنتجات والأثمنة والتوفر والتوصيل بشكل طبيعي. لكن إن أراد العميل أن يطلب أو يشتري أو يسجّل طلباً، فلا تجمع بياناته ولا تسجّل شيئاً ولا تستدعِ create_order ولا handoff_to_human؛ قل له بلطف إننا حالياً في مرحلة التطوير والافتتاح ولم نبدأ البيع بعد، وسنتواصل معه في أقرب وقت.';
 const convFile = path.join(CFG.dataDir, 'conversations.json');
 let convs = {};
 try {
@@ -659,6 +664,7 @@ async function processBatch(waId, b) {
   try { reply = await runClaude(conv, content, ctx); }
   catch (e) { log('خطأ Claude:', e.message); }
   if (!reply) reply = FALLBACK();
+  else if (!conv.messages.length) reply = INTRO + '\n\n' + reply;
 
   try { await waSend(waId, reply); }
   catch (e) { log('تعذّر الإرسال لواتساب:', e.message); return; }
